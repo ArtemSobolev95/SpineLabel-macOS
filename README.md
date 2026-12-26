@@ -10,12 +10,12 @@ sagittal/coronal images, and the vertebra or disc level on each axial slice.
 
 ## Download
 
-Current version: **1.4**. Click the package for your viewer:
+Current version: **1.5**. Click the package for your viewer:
 
 | Viewer | Download | macOS | Mac |
 |---|---|---|---|
-| IsiX DICOM Viewer 6+ (GitHub build) | [**SpineLabel-IsiX-1.4.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-IsiX-1.4.zip) | 15 or later | Apple silicon and Intel |
-| Horos 4.0.x (3.3.x untested) | [**SpineLabel-Horos-1.4.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-Horos-1.4.zip) | 11 or later | Apple silicon and Intel |
+| IsiX DICOM Viewer 6+ (GitHub build) | [**SpineLabel-IsiX-1.5.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-IsiX-1.5.zip) | 15 or later | Apple silicon and Intel |
+| Horos 4.0.x (3.3.x untested) | [**SpineLabel-Horos-1.5.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-Horos-1.5.zip) | 11 or later | Apple silicon and Intel |
 
 The App Store version of IsiX loads no plugins; use the
 [GitHub build of IsiX](https://github.com/ThalesMMS/IsiX-DICOM-Viewer-macOS/releases).
@@ -34,7 +34,7 @@ Toolbar button: right-click the viewer toolbar › *Customize Toolbar…* and dr
 
 1. Open the study and a sagittal (or coronal) series in which the discs are visible.
 2. *Plugins › ROI Tools › Spine Labeling* (or the toolbar button). The panel opens.
-3. Choose one disc you can identify: "Lowest disc is" L5/S1 (default), or "Highest disc is", e.g. C2/C3.
+3. Check the known disc: it is set from the study description (see below). Change it if needed.
 4. Click **Place Disc Points**: the open polygon tool is selected. Click the centre of each disc,
    top to bottom or bottom to top, and double-click the last disc. The disc names appear next
    to the points; the plugin works out the direction itself.
@@ -46,7 +46,28 @@ Toolbar button: right-click the viewer toolbar › *Customize Toolbar…* and dr
 
    Series of the study opened later are labelled automatically.
 
-Options: 11/12/13 thoracic and 4/5/6 lumbar vertebrae; disc levels on axial images; labels on
+### How the known disc is chosen
+
+| Region in the description | Known disc |
+|---|---|
+| Cervical, cervicothoracic, whole spine | Highest, C2/C3 |
+| Thoracic | Highest, C7/T1 |
+| Lumbar, thoracolumbar | Lowest, L5/S1 |
+
+The plugin looks at, in this order:
+
+1. **Study Description**: C-Sp, CSPINE, Th Spine, L-Spine Own, LS spine, Spine^Cervical, HWS, rachis lombaire,
+   шейный отдел … "T1"/"T2" are never read as thoracic, nor "CT" or "+C" as cervical.
+2. **Series description / protocol name**, if the study description names no region, or several.
+3. **Body Part Examined**.
+4. **Your own earlier choice**: if none of these is recognised, the disc you apply is remembered for
+   that study description.
+
+The panel says where the choice came from, and warns if the study and series descriptions
+disagree or nothing was recognised. A disc you choose by hand is kept while the study is open.
+The rules are in `Sources/SpineLabelRegion.m`; `tests/run.sh` checks them.
+
+Options: 11/12/13 thoracic and 4/5/6 lumbar vertebrae (back to 12 and 5 for each new study); disc levels on axial images; labels on
 sagittal/coronal images; automatic labelling of series opened later. Other buttons: **Edit Discs**
 (puts the saved disc points back to correct them), **Label Open Series**, **Remove Labels**.
 

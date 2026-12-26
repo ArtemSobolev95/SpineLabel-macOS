@@ -30,8 +30,10 @@ HOW TO USE
 ----------
 1. Open the study and a sagittal (or coronal) series in which the discs are visible.
 2. Plugins > ROI Tools > Spine Labeling (or its toolbar button). The panel opens.
-3. Choose one disc you can identify: "Lowest disc is" L5/S1 (default), or "Highest disc is"
-   e.g. C2/C3.
+3. Check the known disc. It is set from the study description: cervical = highest C2/C3,
+   thoracic = highest C7/T1, lumbar = lowest L5/S1. If that names no region, the series
+   description and the body part are used; the panel says which. If nothing is recognised,
+   choose the disc yourself: it is remembered for that study description.
 4. Click "Place Disc Points": the open polygon tool is selected. Click the centre of each disc,
    top to bottom or bottom to top, and double-click the last disc to finish. The disc names
    appear next to the points as you click; the plugin works out the direction itself.
@@ -44,7 +46,8 @@ HOW TO USE
    Series of the study you open later are labelled automatically.
 
 Options
-- Thoracic vertebrae 11/12/13 and lumbar 4/5/6, for numbering variants.
+- Thoracic vertebrae 11/12/13 and lumbar 4/5/6, for numbering variants
+  (back to 12 and 5 for each new study).
 - Show disc levels on axial images (otherwise only the vertebra).
 - Label vertebrae on sagittal and coronal images.
 - Label series of this study opened later.

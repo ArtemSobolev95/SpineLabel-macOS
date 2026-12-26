@@ -6,6 +6,7 @@
 //
 
 #import "SpineLabelController.h"
+#import "SpineLabelRegion.h"
 #import "ViewerController.h"
 #if __has_include("ViewerController+ROI.h")      // IsiX keeps the ROI methods in a category
 #import "ViewerController+ROI.h"
@@ -14,6 +15,7 @@
 #import "DCMView.h"
 #import "ROI.h"
 #import "MyPoint.h"
+#import "DCMObject.h"
 #import "Notifications.h"
 
 // The plugin's own ROIs. A text ROI shows its comments as a second line, so they are not marked
@@ -48,9 +50,8 @@ static NSString *SLKindOf(ROI *r)
 static NSString *const SLKeyLabelDiscs = @"SpineLabelDiscLevelsOnAxial";
 static NSString *const SLKeyLongitudinal = @"SpineLabelOnSagittalCoronal";
 static NSString *const SLKeyAuto = @"SpineLabelAutoApply";
-static NSString *const SLKeyThoracic = @"SpineLabelThoracicCount";
-static NSString *const SLKeyLumbar = @"SpineLabelLumbarCount";
 static NSString *const SLKeyAnchor = @"SpineLabelAnchorLowest";   // YES: the known disc is the lowest one
+static NSString *const SLKeyLearned = @"SpineLabelLearnedDescriptions"; // description -> known disc the user applied
 
 #pragma mark - Geometry
 
@@ -164,8 +165,11 @@ static NSArray *SLDiscNames(NSArray *vertebrae)
 @property (strong) NSPanel *panel;
 @property (strong) NSPopUpButton *anchorPopup, *discPopup, *thoracicPopup, *lumbarPopup;
 @property (strong) NSButton *discLevelsBox, *longitudinalBox, *autoBox;
-@property (strong) NSTextField *viewerLabel, *statusLabel;
+@property (strong) NSTextField *viewerLabel, *presetLabel, *statusLabel;
 @property (assign) BOOL updatingPreview, previewPending, waitingForPolygon;
+@property (copy) NSString *shownStudy, *shownSeries;   // what the known disc was last chosen for
+@property (assign) BOOL discChosenByHand;              // in this study: not changed automatically any more
+@property (copy) NSString *descriptionToLearn;         // unrecognised description: remember the disc applied
 @end
 
 @implementation SpineLabelController
@@ -182,7 +186,7 @@ static NSArray *SLDiscNames(NSArray *vertebrae)
 {
     if ((self = [super init])) {
         [[NSUserDefaults standardUserDefaults] registerDefaults:@{SLKeyLabelDiscs: @YES, SLKeyLongitudinal: @YES,
-                                                                 SLKeyAuto: @YES, SLKeyThoracic: @12, SLKeyLumbar: @5, SLKeyAnchor: @YES}];
+                                                                 SLKeyAuto: @YES, SLKeyAnchor: @YES}];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(viewerLoaded:) name:OsirixViewerControllerDidLoadImagesNotification object:nil];
         [nc addObserver:self selector:@selector(viewerLoaded:) name:OsirixViewerDidChangeNotification object:nil];
@@ -205,6 +209,32 @@ static NSArray *SLDiscNames(NSArray *vertebrae)
         }
     } @catch (NSException *e) {}
     return nil;
+}
+
+// A text attribute of the viewer's series or study in the database ("" when there is none).
+- (NSString *)textOf:(ViewerController *)v keyPath:(NSString *)keyPath
+{
+    @try {
+        NSArray *files = [v fileList];
+        if ([files count]) {
+            id value = [[files objectAtIndex:0] valueForKeyPath:keyPath];
+            if ([value isKindOfClass:[NSString class]]) return value;
+        }
+    } @catch (NSException *e) {}
+    return @"";
+}
+
+// Body Part Examined, read from the image file: the database does not keep it.
+- (NSString *)bodyPartOf:(ViewerController *)v
+{
+    @try {
+        NSString *path = [self textOf:v keyPath:@"completePath"];
+        Class dcm = NSClassFromString(@"DCMObject");
+        if (![path length] || !dcm) return @"";
+        id value = [[dcm objectWithContentsOfFile:path decodingPixelData:NO] attributeValueWithName:@"BodyPartExamined"];
+        if ([value isKindOfClass:[NSString class]]) return value;
+    } @catch (NSException *e) {}
+    return @"";
 }
 
 - (NSString *)frameOfReferenceOf:(ViewerController *)v
@@ -306,10 +336,10 @@ static NSStackView *SLRow(NSArray *views)
 
     self.thoracicPopup = SLPopup(self, @selector(variantChanged:));
     [self.thoracicPopup addItemsWithTitles:@[@"11", @"12", @"13"]];
-    [self.thoracicPopup selectItemWithTitle:[[[NSUserDefaults standardUserDefaults] objectForKey:SLKeyThoracic] description]];
+    [self.thoracicPopup selectItemWithTitle:@"12"];
     self.lumbarPopup = SLPopup(self, @selector(variantChanged:));
     [self.lumbarPopup addItemsWithTitles:@[@"4", @"5", @"6"]];
-    [self.lumbarPopup selectItemWithTitle:[[[NSUserDefaults standardUserDefaults] objectForKey:SLKeyLumbar] description]];
+    [self.lumbarPopup selectItemWithTitle:@"5"];
 
     self.anchorPopup = SLPopup(self, @selector(anchorChanged:));
     [self.anchorPopup addItemsWithTitles:@[@"Highest disc is", @"Lowest disc is"]];
@@ -321,10 +351,14 @@ static NSStackView *SLRow(NSArray *views)
     self.longitudinalBox = SLCheck(@"Label vertebrae on sagittal and coronal images", SLKeyLongitudinal, self);
     self.autoBox = SLCheck(@"Label series of this study opened later", SLKeyAuto, self);
 
+    self.presetLabel = SLLabel(@"");
+    [self.presetLabel setPreferredMaxLayoutWidth:350];
+
     self.statusLabel = SLLabel(@"");
+    [self.statusLabel setPreferredMaxLayoutWidth:350];
     [self.statusLabel setTextColor:[NSColor secondaryLabelColor]];
 
-    NSTextField *steps = SLLabel(@"1. Choose one disc you can identify (e.g. the lowest, L5/S1) below.\n"
+    NSTextField *steps = SLLabel(@"1. Check the known disc below: it is set from the study description when that names the region.\n"
                                  @"2. Click “Place Disc Points”, then on a sagittal (or coronal) image click the centre of each disc, "
                                  @"top to bottom or bottom to top. Double-click the last disc to finish.\n"
                                  @"3. Check the names next to the points; drag a point to correct it.\n"
@@ -335,6 +369,7 @@ static NSStackView *SLRow(NSArray *views)
         self.viewerLabel,
         steps,
         SLRow(@[self.anchorPopup, self.discPopup]),
+        self.presetLabel,
         SLRow(@[SLLabel(@"Thoracic vertebrae:"), self.thoracicPopup, SLLabel(@"Lumbar:"), self.lumbarPopup]),
         SLRow(@[SLButton(@"Place Disc Points", self, @selector(placeDiscPoints:)),
                 SLButton(@"Apply Labels", self, @selector(applyLabels:))]),
@@ -398,7 +433,124 @@ static NSStackView *SLRow(NSArray *views)
 - (void)anchorChanged:(id)sender
 {
     [[NSUserDefaults standardUserDefaults] setBool:[self anchorIsLowest] forKey:SLKeyAnchor];
+    [self knownDiscChosenByHand];
     [self updatePreview];
+}
+
+#pragma mark Known disc from the descriptions
+
+- (void)setPreset:(NSString *)s warning:(BOOL)warning
+{
+    [self.presetLabel setStringValue:s ?: @""];
+    [self.presetLabel setTextColor:warning ? [NSColor systemOrangeColor] : [NSColor secondaryLabelColor]];
+}
+
+- (void)knownDiscChosenByHand
+{
+    self.discChosenByHand = YES;
+    [self setPreset:@"Known disc chosen by hand." warning:NO];
+}
+
+- (void)selectAnchorLowest:(BOOL)lowest disc:(NSString *)disc
+{
+    [self.anchorPopup selectItemAtIndex:lowest ? 1 : 0];
+    if (disc && [self.discPopup itemWithTitle:disc]) [self.discPopup selectItemWithTitle:disc];
+}
+
+// Chooses the known disc for a study without saved labels. In order: the study description; the
+// series description or protocol name, when the study names no region or several; Body Part
+// Examined; the disc the user applied the last time this description was not recognised.
+- (void)presetKnownDiscFor:(ViewerController *)v
+{
+    self.descriptionToLearn = nil;
+    NSString *study = [self textOf:v keyPath:@"series.study.studyName"];
+    NSString *series = [self textOf:v keyPath:@"series.name"];
+    NSString *protocol = [self textOf:v keyPath:@"series.seriesDescription"];
+    SLRegions fromStudy = SLRegionsInText(study), fromSeries = SLRegionsInText(series);
+    if (!fromSeries) { fromSeries = SLRegionsInText(protocol); if (fromSeries) series = protocol; }
+
+    SLRegions regions = fromStudy;
+    NSString *source = [NSString stringWithFormat:@"study description “%@”", study];
+    if (!SLIsSingleRegion(fromStudy) && fromSeries && (!fromStudy || SLIsSingleRegion(fromSeries))) {
+        regions = fromSeries;
+        source = [NSString stringWithFormat:@"series description “%@”", series];
+    }
+    BOOL lowest = NO;
+    NSString *disc = SLKnownDiscForRegions(regions, &lowest);
+    if (!disc) {
+        NSString *part = [self bodyPartOf:v];
+        SLRegions fromPart = SLRegionsInBodyPart(part);
+        if (fromPart && (!fromStudy || SLIsSingleRegion(fromPart)) && SLKnownDiscForRegions(fromPart, &lowest)) {
+            regions = fromPart;
+            disc = SLKnownDiscForRegions(regions, &lowest);
+            source = [NSString stringWithFormat:@"body part “%@”", part];
+        }
+    }
+    if (disc) {
+        [self selectAnchorLowest:lowest disc:disc];
+        // The descriptions contradict each other (wrong protocol or study chosen at the scanner).
+        if (fromStudy && fromSeries && !(fromStudy & fromSeries))
+            [self setPreset:[NSString stringWithFormat:@"Check the region: the study description “%@” says %@, but the series “%@” says %@. Set for %@.",
+                             study, SLRegionTitle(fromStudy), series, SLRegionTitle(fromSeries), SLRegionTitle(regions)] warning:YES];
+        else
+            [self setPreset:[NSString stringWithFormat:@"Set for %@, from the %@.", SLRegionTitle(regions), source] warning:NO];
+        return;
+    }
+
+    // Not recognised: what was applied the last time, else the user's usual choice.
+    NSString *key = SLDescriptionKey(study);
+    if (!fromStudy && [key length]) {
+        self.descriptionToLearn = key;
+        NSDictionary *learned = [[NSUserDefaults standardUserDefaults] dictionaryForKey:SLKeyLearned][key];
+        if ([learned isKindOfClass:[NSDictionary class]] && [self.discPopup itemWithTitle:learned[@"disc"] ?: @""]) {
+            [self selectAnchorLowest:[learned[@"lowest"] boolValue] disc:learned[@"disc"]];
+            [self setPreset:[NSString stringWithFormat:@"Set as you applied it the last time for “%@”. Check that it fits this study.", study] warning:NO];
+            return;
+        }
+    }
+    [self.anchorPopup selectItemAtIndex:[[NSUserDefaults standardUserDefaults] boolForKey:SLKeyAnchor] ? 1 : 0];
+    [self fillDiscPopupsKeeping:NO];
+    [self setPreset:[NSString stringWithFormat:@"Region not clear from the study description “%@”: choose the known disc.%@", study,
+                     self.descriptionToLearn ? @" It will be remembered for this description." : @""] warning:YES];
+}
+
+- (void)learnAppliedDisc
+{
+    if (![self.descriptionToLearn length] || ![self.discPopup titleOfSelectedItem]) return;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *all = [([d dictionaryForKey:SLKeyLearned] ?: @{}) mutableCopy];
+    all[self.descriptionToLearn] = @{@"lowest": @([self anchorIsLowest]), @"disc": [self.discPopup titleOfSelectedItem]};
+    [d setObject:all forKey:SLKeyLearned];
+}
+
+// Sets the popups for the viewer's study: from its saved labels, else from the descriptions. A disc
+// chosen by hand stays while the study is the same.
+- (void)chooseKnownDiscFor:(ViewerController *)v model:(NSDictionary *)model
+{
+    NSString *study = [self studyUIDOf:v] ?: [NSString stringWithFormat:@"%p", v];
+    NSString *series = [self textOf:v keyPath:@"series.seriesInstanceUID"];
+    BOOL sameStudy = [study isEqualToString:self.shownStudy], sameSeries = sameStudy && [series isEqualToString:self.shownSeries];
+    self.shownStudy = study;
+    self.shownSeries = series;
+    if (!sameStudy) {
+        self.discChosenByHand = NO;
+        self.waitingForPolygon = NO;
+        // The numbers of vertebrae belong to a patient: never carried over to the next study.
+        [self.thoracicPopup selectItemWithTitle:@"12"];
+        [self.lumbarPopup selectItemWithTitle:@"5"];
+        [self fillDiscPopupsKeeping:NO];
+    }
+    if (model) {
+        self.descriptionToLearn = nil;
+        [self.thoracicPopup selectItemWithTitle:[model[@"thoracic"] description]];
+        [self.lumbarPopup selectItemWithTitle:[model[@"lumbar"] description]];
+        if (model[@"anchorLowest"]) [self.anchorPopup selectItemAtIndex:[model[@"anchorLowest"] boolValue] ? 1 : 0];
+        [self fillDiscPopupsKeeping:NO];
+        [self selectDiscsOfModel:model[@"discNames"]];
+        [self setPreset:@"From the saved labels of this study." warning:NO];
+    } else if (!sameSeries && !self.discChosenByHand) {
+        [self presetKnownDiscFor:v];
+    }
 }
 
 - (void)showForViewer:(ViewerController *)viewer
@@ -407,15 +559,10 @@ static NSStackView *SLRow(NSArray *views)
     self.viewer = viewer;
     NSString *uid = [self studyUIDOf:viewer];
     NSDictionary *model = [self modelForStudy:uid];
-    if (model) {   // restore the study's variant and levels
-        [self.thoracicPopup selectItemWithTitle:[model[@"thoracic"] description]];
-        [self.lumbarPopup selectItemWithTitle:[model[@"lumbar"] description]];
-        [self fillDiscPopupsKeeping:NO];
-        [self selectDiscsOfModel:model[@"discNames"]];
-    }
+    [self chooseKnownDiscFor:viewer model:model];
     [self.viewerLabel setStringValue:[NSString stringWithFormat:@"Viewer: %@", [[viewer window] title] ?: @"—"]];
     [self setStatus:model ? @"This study already has labels. “Edit Discs” puts its disc points back on the current image."
-                          : @"Choose the known disc, then click “Place Disc Points”."];
+                          : @"Check the known disc, then click “Place Disc Points”."];
     if (![self.panel isVisible]) {
         NSRect vf = [[viewer window] frame];
         [self.panel setFrameTopLeftPoint:NSMakePoint(NSMaxX(vf) - NSWidth([self.panel frame]) - 20, NSMaxY(vf) - 60)];
@@ -438,15 +585,13 @@ static NSStackView *SLRow(NSArray *views)
 
 - (void)variantChanged:(id)sender
 {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d setInteger:[[self.thoracicPopup titleOfSelectedItem] integerValue] forKey:SLKeyThoracic];
-    [d setInteger:[[self.lumbarPopup titleOfSelectedItem] integerValue] forKey:SLKeyLumbar];
     [self fillDiscPopupsKeeping:YES];
     [self updatePreview];
 }
 
 - (void)levelsChanged:(id)sender
 {
+    [self knownDiscChosenByHand];
     [self updatePreview];
 }
 
@@ -722,10 +867,12 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
                             @"frameOfReferenceUID": [self frameOfReferenceOf:v] ?: @"",
                             @"thoracic": @([[self.thoracicPopup titleOfSelectedItem] integerValue]),
                             @"lumbar": @([[self.lumbarPopup titleOfSelectedItem] integerValue]),
+                            @"anchorLowest": @([self anchorIsLowest]),
                             @"discNames": discNames,
                             @"discs": discs3D};
     NSString *uid = [self studyUIDOf:v];
     if (uid) [self saveModel:model forStudy:uid];
+    [self learnAppliedDisc];
 
     [self removeROIsTagged:@[SLTagDiscs, SLTagPreview] fromList:polyList];
     for (NSMutableArray *rois in perSlice) [self removeROIsTagged:@[SLTagDiscs, SLTagPreview] fromList:rois];
@@ -902,15 +1049,30 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
 
 - (void)viewerLoaded:(NSNotification *)note
 {
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:SLKeyAuto]) return;
     ViewerController *v = [note object];
     if (![v isKindOfClass:[ViewerController class]]) return;
     // Let the viewer finish loading its own ROIs first.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (![[ViewerController getDisplayed2DViewers] containsObject:v]) return;
+        [self followViewer:v];
+        if (![[NSUserDefaults standardUserDefaults] boolForKey:SLKeyAuto]) return;
         NSDictionary *model = [self modelForStudy:[self studyUIDOf:v]];
         if (model) [self applyModel:model toViewer:v];
     });
+}
+
+// The panel's viewer now shows another study or series: the known disc must not stay the old one's.
+- (void)followViewer:(ViewerController *)v
+{
+    if (v != self.viewer || ![self.panel isVisible]) return;
+    NSString *study = [self studyUIDOf:v];
+    if (!study) return;
+    if (![study isEqualToString:self.shownStudy]) { [self showForViewer:v]; return; }
+    if ([self modelForStudy:study] || self.discChosenByHand) return;
+    if ([[self textOf:v keyPath:@"series.seriesInstanceUID"] isEqualToString:self.shownSeries]) return;
+    [self.viewerLabel setStringValue:[NSString stringWithFormat:@"Viewer: %@", [[v window] title] ?: @"—"]];
+    [self chooseKnownDiscFor:v model:nil];
+    [self updatePreview];
 }
 
 - (void)windowWillClose:(NSNotification *)note

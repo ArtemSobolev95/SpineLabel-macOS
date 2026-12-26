@@ -46,6 +46,7 @@ mkdir -p "$BUILD/obj" "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources/Engli
 SOURCES=(
   Sources/SpineLabelFilter.m
   Sources/SpineLabelController.m
+  Sources/SpineLabelRegion.m
 )
 
 COMMON_FLAGS=(

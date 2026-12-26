@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - 'Sources/**'
+      - 'tests/**'
       - 'Distribution/**'
       - 'build.sh'
       - 'package.sh'
@@ -20,6 +21,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Test the description rules
+        run: bash tests/run.sh
       - name: Build IsiX and Horos packages
         run: |
           chmod +x build.sh package.sh
@@ -28,13 +31,14 @@ jobs:
       - name: Copy zips into downloads/
         run: |
           mkdir -p downloads
+          rm -f downloads/*.zip
           cp dist/*.zip downloads/
           ls -l downloads
       - name: Commit updated zips
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898+github-actions[bot]@users.noreply.github.com"
-          git add downloads/*.zip
+          git add -A downloads
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Rebuild release zips [skip ci]"
           git push

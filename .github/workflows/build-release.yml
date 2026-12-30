@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-15-intel   # universal build; the arm64 runners were out of capacity
     steps:
       - uses: actions/checkout@v4
-      - name: Test the description rules
+      - name: Tests
         run: bash tests/run.sh
       - name: Build IsiX and Horos packages
         run: |

@@ -10,12 +10,12 @@ sagittal/coronal images, and the vertebra or disc level on each axial slice.
 
 ## Download
 
-Current version: **1.5**. Click the package for your viewer:
+Current version: **1.6**. Click the package for your viewer:
 
 | Viewer | Download | macOS | Mac |
 |---|---|---|---|
-| IsiX DICOM Viewer 6+ (GitHub build) | [**SpineLabel-IsiX-1.5.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-IsiX-1.5.zip) | 15 or later | Apple silicon and Intel |
-| Horos 4.0.x (3.3.x untested) | [**SpineLabel-Horos-1.5.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-Horos-1.5.zip) | 11 or later | Apple silicon and Intel |
+| IsiX DICOM Viewer 6+ (GitHub build) | [**SpineLabel-IsiX-1.6.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-IsiX-1.6.zip) | 15 or later | Apple silicon and Intel |
+| Horos 4.0.x (3.3.x untested) | [**SpineLabel-Horos-1.6.zip**](https://github.com/ArtemSobolev95/SpineLabel-macOS/raw/main/downloads/SpineLabel-Horos-1.6.zip) | 11 or later | Apple silicon and Intel |
 
 The App Store version of IsiX loads no plugins; use the
 [GitHub build of IsiX](https://github.com/ThalesMMS/IsiX-DICOM-Viewer-macOS/releases).
@@ -45,6 +45,17 @@ Toolbar button: right-click the viewer toolbar › *Customize Toolbar…* and dr
    - axial images: the level at that slice, e.g. "L4", or "L4/L5" at a disc.
 
    Series of the study opened later are labelled automatically.
+
+### Fewer clicks: every second disc
+
+Turn on **Click every second disc** and click the known disc first, then every second one, e.g.
+L5/S1, L3/L4, L1/L2, T11/T12: 4 clicks instead of 7. After the double-click the plugin adds the
+discs between, on a smooth curve through your points and in proportion to the usual heights of the vertebrae.
+They are ordinary points: check them and drag any that is off its disc before applying the labels.
+
+The panel warns if the distances do not fit, e.g. when a disc was clicked without skipping one.
+Place every disc yourself after a vertebral fracture or fusion, and in marked scoliosis: there
+the filled-in positions are less reliable.
 
 ### How the known disc is chosen
 

@@ -47,6 +47,7 @@ SOURCES=(
   Sources/SpineLabelFilter.m
   Sources/SpineLabelController.m
   Sources/SpineLabelRegion.m
+  Sources/SpineLabelSkip.m
 )
 
 COMMON_FLAGS=(

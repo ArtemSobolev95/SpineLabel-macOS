@@ -48,6 +48,9 @@ HOW TO USE
    Series of the study you open later are labelled automatically.
 
 Options
+- Click every second disc: click the known disc first, then every second one (L5/S1, L3/L4,
+  L1/L2 ...). The discs between are filled in; check them and drag any that is off its disc.
+  Place every disc yourself after a fracture or fusion, and in marked scoliosis.
 - Thoracic vertebrae 11/12/13 and lumbar 4/5/6, for numbering variants
   (back to 12 and 5 for each new study).
 - Show disc levels on axial images (otherwise only the vertebra).

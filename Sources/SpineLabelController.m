@@ -7,6 +7,7 @@
 
 #import "SpineLabelController.h"
 #import "SpineLabelRegion.h"
+#import "SpineLabelSkip.h"
 #import "ViewerController.h"
 #if __has_include("ViewerController+ROI.h")      // IsiX keeps the ROI methods in a category
 #import "ViewerController+ROI.h"
@@ -50,6 +51,7 @@ static NSString *SLKindOf(ROI *r)
 static NSString *const SLKeyLabelDiscs = @"SpineLabelDiscLevelsOnAxial";
 static NSString *const SLKeyLongitudinal = @"SpineLabelOnSagittalCoronal";
 static NSString *const SLKeyAuto = @"SpineLabelAutoApply";
+static NSString *const SLKeySkip = @"SpineLabelEverySecondDisc";
 static NSString *const SLKeyAnchor = @"SpineLabelAnchorLowest";   // YES: the known disc is the lowest one
 static NSString *const SLKeyLearned = @"SpineLabelLearnedDescriptions"; // description -> known disc the user applied
 
@@ -164,11 +166,12 @@ static NSArray *SLDiscNames(NSArray *vertebrae)
 @property (strong) ViewerController *viewer;       // the viewer the panel works on
 @property (strong) NSPanel *panel;
 @property (strong) NSPopUpButton *anchorPopup, *discPopup, *thoracicPopup, *lumbarPopup;
-@property (strong) NSButton *discLevelsBox, *longitudinalBox, *autoBox;
+@property (strong) NSButton *discLevelsBox, *longitudinalBox, *autoBox, *skipBox;
 @property (strong) NSTextField *viewerLabel, *presetLabel, *statusLabel;
 @property (assign) BOOL updatingPreview, previewPending, waitingForPolygon;
 @property (copy) NSString *shownStudy, *shownSeries;   // what the known disc was last chosen for
 @property (assign) BOOL discChosenByHand;              // in this study: not changed automatically any more
+@property (strong) ROI *sparsePolygon;                 // disc polygon with only every second disc so far
 @property (copy) NSString *descriptionToLearn;         // unrecognised description: remember the disc applied
 @end
 
@@ -347,6 +350,7 @@ static NSStackView *SLRow(NSArray *views)
     self.discPopup = SLPopup(self, @selector(levelsChanged:));
     [self fillDiscPopupsKeeping:NO];
 
+    self.skipBox = SLCheck(@"Click every second disc (the discs between are filled in)", SLKeySkip, self);
     self.discLevelsBox = SLCheck(@"Show disc levels on axial images (e.g. L4/L5)", SLKeyLabelDiscs, self);
     self.longitudinalBox = SLCheck(@"Label vertebrae on sagittal and coronal images", SLKeyLongitudinal, self);
     self.autoBox = SLCheck(@"Label series of this study opened later", SLKeyAuto, self);
@@ -371,6 +375,7 @@ static NSStackView *SLRow(NSArray *views)
         SLRow(@[self.anchorPopup, self.discPopup]),
         self.presetLabel,
         SLRow(@[SLLabel(@"Thoracic vertebrae:"), self.thoracicPopup, SLLabel(@"Lumbar:"), self.lumbarPopup]),
+        self.skipBox,
         SLRow(@[SLButton(@"Place Disc Points", self, @selector(placeDiscPoints:)),
                 SLButton(@"Apply Labels", self, @selector(applyLabels:))]),
         self.discLevelsBox, self.longitudinalBox, self.autoBox,
@@ -535,6 +540,7 @@ static NSStackView *SLRow(NSArray *views)
     if (!sameStudy) {
         self.discChosenByHand = NO;
         self.waitingForPolygon = NO;
+        self.sparsePolygon = nil;
         // The numbers of vertebrae belong to a patient: never carried over to the next study.
         [self.thoracicPopup selectItemWithTitle:@"12"];
         [self.lumbarPopup selectItemWithTitle:@"5"];
@@ -581,6 +587,12 @@ static NSStackView *SLRow(NSArray *views)
     [d setBool:[self.discLevelsBox state] == NSControlStateValueOn forKey:SLKeyLabelDiscs];
     [d setBool:[self.longitudinalBox state] == NSControlStateValueOn forKey:SLKeyLongitudinal];
     [d setBool:[self.autoBox state] == NSControlStateValueOn forKey:SLKeyAuto];
+    [d setBool:[self everySecondDisc] forKey:SLKeySkip];
+}
+
+- (BOOL)everySecondDisc
+{
+    return [self.skipBox state] == NSControlStateValueOn;
 }
 
 - (void)variantChanged:(id)sender
@@ -687,7 +699,11 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
     self.waitingForPolygon = YES;
     [v setROIToolTag:tOPolygon];
     [[v window] makeKeyAndOrderFront:nil];
-    [self setStatus:@"Click the centre of each disc, top to bottom or bottom to top. Double-click the last disc to finish."];
+    if ([self everySecondDisc])
+        [self setStatus:[NSString stringWithFormat:@"Click %@ first, then every second disc %@. Double-click the last one to finish: the discs between are filled in.",
+                         [self.discPopup titleOfSelectedItem], [self anchorIsLowest] ? @"upwards" : @"downwards"]];
+    else
+        [self setStatus:@"Click the centre of each disc, top to bottom or bottom to top. Double-click the last disc to finish."];
 }
 
 // Makes a user-drawn open polygon the disc polygon. Not called from inside an ROI notification:
@@ -703,12 +719,14 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
     if (!list) return;
     [self removeROIsTagged:@[SLTagDiscs, SLTagPreview] fromList:list];   // an earlier disc polygon on this image
     [poly setName:SLDiscPolygonName];
+    self.sparsePolygon = [self everySecondDisc] ? poly : nil;
     RGBColor green = {0, 65535, 0};
     [poly setColor:green];
     [self updatePreview];
     [v needsDisplayUpdate];
     [self followDrawing:poly count:[[poly points] count]];
-    [self setStatus:@"Check the disc names next to the points (drag a point to correct it), then click “Apply Labels”."];
+    if (!self.sparsePolygon)
+        [self setStatus:@"Check the disc names next to the points (drag a point to correct it), then click “Apply Labels”."];
 }
 
 // While the polygon is still being drawn, the names follow the new points (the viewer does not
@@ -720,12 +738,61 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
         BOOL present = NO;
         for (NSArray *rois in [self.viewer roiList:[self.viewer curMovieIndex]])
             if ([rois indexOfObjectIdenticalTo:poly] != NSNotFound) { present = YES; break; }
-        if (!present) return;
+        if (!present) { if (poly == self.sparsePolygon) self.sparsePolygon = nil; return; }
         NSUInteger n = [[poly points] count];
         if (n != lastCount) [self updatePreview];
         if ([poly ROImode] == ROI_drawing) [self followDrawing:poly count:n];
-        else [self updatePreview];
+        else if (poly == self.sparsePolygon && n != lastCount) [self followDrawing:poly count:n];   // wait until it is at rest
+        else {
+            if (poly == self.sparsePolygon) [self fillSkippedDiscsOf:poly];
+            [self updatePreview];
+        }
     });
+}
+
+// Adds the skipped discs to a polygon drawn on every second disc. From then on it is an ordinary
+// disc polygon: every point can be checked and dragged. NO when there are too few points.
+- (BOOL)fillSkippedDiscsOf:(ROI *)poly
+{
+    DCMPix *pix = nil;
+    NSArray *perSlice = [self.viewer roiList:[self.viewer curMovieIndex]], *pixList = [self.viewer pixList:[self.viewer curMovieIndex]];
+    for (NSUInteger s = 0; !pix && s < [perSlice count] && s < [pixList count]; s++)
+        if ([[perSlice objectAtIndex:s] indexOfObjectIdenticalTo:poly] != NSNotFound) pix = [pixList objectAtIndex:s];
+    NSArray *clicked = pix ? [self orderedPoints:poly pix:pix] : nil;
+    if ([clicked count] < 2) return NO;
+
+    double sx = [pix pixelSpacingX] > 0 ? [pix pixelSpacingX] : 1, sy = [pix pixelSpacingY] > 0 ? [pix pixelSpacingY] : 1;
+    NSMutableArray *mm = [NSMutableArray array], *heights = [NSMutableArray array];
+    for (NSValue *p in clicked) [mm addObject:[NSValue valueWithPoint:NSMakePoint([p pointValue].x * sx, [p pointValue].y * sy)]];
+
+    // The vertebra below disc i is number i + 2 of the list from C1.
+    NSArray *vertebrae = [self vertebraNames], *discNames = SLDiscNames(vertebrae);
+    NSInteger count = 2 * (NSInteger)[clicked count] - 1, top = [self topIndexForCount:count];
+    for (NSInteger i = 0; i < count - 1; i++) {
+        NSInteger v = top + i + 2;
+        [heights addObject:@((v >= 0 && v < (NSInteger)[vertebrae count]) ? SLUsualHeight(vertebrae[v]) : 0)];
+    }
+
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSValue *p in SLFillSkippedDiscs(mm, heights))
+        [points addObject:[MyPoint point:NSMakePoint([p pointValue].x / sx, [p pointValue].y / sy)]];
+    self.sparsePolygon = nil;
+    [poly setPoints:points];
+
+    BOOL all = NO;
+    NSInteger gap = SLUnusualGap(mm, heights, &all);
+    if (top < 0 || top + count > (NSInteger)[discNames count])
+        [self setStatus:[NSString stringWithFormat:@"With the skipped discs there are %ld, too many when the %@ disc is %@. Check the known disc, or place the points again.",
+                         (long)count, [self anchorIsLowest] ? @"lowest" : @"highest", [self.discPopup titleOfSelectedItem]]];
+    else if (all)
+        [self setStatus:@"Check the levels: the distances do not fit every second disc. If you clicked every disc, delete the green line, turn that option off and place the points again."];
+    else if (gap >= 0)
+        [self setStatus:[NSString stringWithFormat:@"Check the levels: the distance between %@ and %@ is unusual for two vertebrae. Was exactly one disc skipped there?",
+                         discNames[top + 2 * gap], discNames[top + 2 * gap + 2]]];
+    else
+        [self setStatus:@"The skipped discs were filled in. Check all points and names (drag a point onto its disc if needed), then click “Apply Labels”."];
+    if (all || gap >= 0 || top < 0 || top + count > (NSInteger)[discNames count]) NSBeep();
+    return YES;
 }
 
 - (void)roiAdded:(NSNotification *)note
@@ -764,12 +831,13 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
         if (!poly && ![previews count]) continue;
         DCMPix *pix = [pixList objectAtIndex:s];
         NSArray *pts = poly ? [self orderedPoints:poly pix:pix] : @[];
-        NSInteger top = [self topIndexForCount:(NSInteger)[pts count]];
+        NSInteger step = (poly && poly == self.sparsePolygon) ? 2 : 1;      // every second disc, not yet filled in
+        NSInteger top = [self topIndexForCount:step * ((NSInteger)[pts count] - 1) + 1];
         if ([pts count] && [pts count] == [previews count]) {
             // Same number of points: move the existing names. The slice's list is not changed,
             // so nothing the viewer may be walking (e.g. while a point is dragged) goes away.
             for (NSUInteger i = 0; i < [pts count]; i++) {
-                NSInteger d = top + (NSInteger)i;
+                NSInteger d = top + step * (NSInteger)i;
                 NSString *name = (d >= 0 && d < (NSInteger)[discNames count]) ? discNames[d] : @"?";
                 NSPoint p = [pts[i] pointValue];
                 ROI *t = previews[i];
@@ -780,7 +848,7 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
         }
         [self removeROIsTagged:@[SLTagPreview] fromList:rois];
         for (NSUInteger i = 0; i < [pts count]; i++) {
-            NSInteger d = top + (NSInteger)i;
+            NSInteger d = top + step * (NSInteger)i;
             NSString *name = (d >= 0 && d < (NSInteger)[discNames count]) ? discNames[d] : @"?";
             NSPoint p = [pts[i] pointValue];
             [rois addObject:[self newText:name at:NSMakePoint(p.x + 6.0 / pix.pixelSpacingX + 2, p.y) pix:pix viewer:v tag:SLTagPreview color:green]];
@@ -844,6 +912,13 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
         if (r) { poly = r; pix = [pixList objectAtIndex:s]; polyList = [perSlice objectAtIndex:s]; }
     }
     if (!poly) { [self setStatus:@"No disc points yet: click “Place Disc Points” and click on the discs."]; NSBeep(); return; }
+
+    // Every second disc only: fill in the others and let the user look at them before labelling.
+    if (poly == self.sparsePolygon || (SLKindOf(poly) != SLTagDiscs && [self everySecondDisc])) {
+        self.waitingForPolygon = NO;
+        [poly setName:SLDiscPolygonName];
+        if ([self fillSkippedDiscsOf:poly]) { [self updatePreview]; return; }
+    }
 
     NSArray *pts = [self orderedPoints:poly pix:pix];
     NSArray *allDiscs = SLDiscNames([self vertebraNames]);
@@ -1005,6 +1080,7 @@ static void SLRemoveFromList(NSMutableArray *rois, NSIndexSet *idx)
     for (NSArray *q in model[@"discs"])
         [points addObject:[MyPoint point:SL3DToPixel(plane, SLMake([q[0] doubleValue], [q[1] doubleValue], [q[2] doubleValue]), NULL)]];
     [self removeROIsTagged:@[SLTagDiscs, SLTagPreview] fromList:rois];
+    self.sparsePolygon = nil;                 // the saved discs are complete
     ROI *poly = [self newROI:tOPolygon onPix:pix viewer:v];
     [poly setPoints:points];
     [poly setName:SLDiscPolygonName];
